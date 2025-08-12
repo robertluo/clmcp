@@ -3,56 +3,70 @@
 
 (def jsonrpc-version "2.0")
 
-(def id-schema [:or :string :int])
-(def params-schema [:or [:vector :any] :map])
+(def Id [:or :string :int])
+(def Params [:or [:vector :any] :map])
 
-(def request-schema
+(def MethodCall
   [:map
    [:jsonrpc [:= jsonrpc-version]]
-   [:id id-schema]
+   [:id Id]
    [:method :string]
-   [:params {:optional true} params-schema]])
+   [:params {:optional true} Params]])
 
-(def notification-schema
+(def Batch
+  [:and
+   [:vector {:min 1} MethodCall]])
+
+(def Notification
   [:map
    [:jsonrpc [:= jsonrpc-version]]
    [:method :string]
-   [:params {:optional true} params-schema]])
+   [:params {:optional true} Params]])
 
-(def success-response-schema
+(def Request
+  [:orn
+   [:method-call MethodCall]
+   [:notification Notification]
+   [:batch Batch]])
+
+(def SuccessResponse
   [:map
    [:jsonrpc [:= jsonrpc-version]]
-   [:id id-schema]
+   [:id Id]
    [:result :any]])
 
-(def error-object-schema
+(def ErrorObject
   [:map
    [:code :int]
    [:message :string]
    [:data {:optional true} :any]])
 
-(def error-response-schema
+(def ErrorResponse
   [:map
    [:jsonrpc [:= jsonrpc-version]]
-   [:id id-schema]
-   [:error error-object-schema]])
+   [:id Id]
+   [:error ErrorObject]])
 
-(def batch-schema
-  [:and
-   [:vector {:min 1} request-schema]])
+(def Response
+  [:orn 
+   [:response SuccessResponse] 
+   [:error ErrorResponse]])
 
-(def message-schema
-  [:orn [:request request-schema]
-        [:notification notification-schema] 
-        [:response success-response-schema] 
-        [:error error-response-schema]
-        [:batch batch-schema]])
+(defn parse-req
+  "parse the `req`, returns a pair of type and its value"
+  [req]
+  (let [parser (m/parser Request)
+        f (comp (juxt :key :value) parser)
+        rslt (f req)]
+    (if (= :batch (first rslt))
+       [:batch (map f (second rslt))]
+       rslt)))
 
 ^:rct/test
 (comment
-  (m/parse message-schema {:jsonrpc "2.0" :id 3 :method "echo" :params {:message "hello"}}) ;=>>
-  {:key :request}
-  (m/parse message-schema [{:jsonrpc "2.0" :id 1 :method "hello"}]) ;=>>
-  {:key :batch}
-  (m/parse message-schema []) ;=>
-  ::m/invalid)
+  (parse-req {:jsonrpc "2.0" :id 3 :method "echo" :params {:message "hello"}}) ;=>>
+  [:method-call {:id 3}]
+  (parse-req [{:jsonrpc "2.0" :id 1 :method "hello"}]) ;=>>
+  [:batch [[:method-call {:id 1}]]] 
+  (parse-req {:jsonrpc "2.0" :method "notify"}) ;=>>
+  [:notification {:method "notify"}])

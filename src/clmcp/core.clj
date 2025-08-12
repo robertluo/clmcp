@@ -1,5 +1,7 @@
 (ns clmcp.core
-  (:require [malli.core :as m]))
+  "Core structures"
+  (:require 
+    [clmcp.schema :as sch]))
 
 (def ^:private jsonrpc-version "2.0")
 
@@ -9,9 +11,6 @@
    :method-not-found -32601
    :invalid-params -32602
    :internal-error -32603})
-
-(defn error-code? [code]
-  (= (get error-codes code ::none) ::none))
 
 (defn- assoc-some [m & kvs]
   (loop [m m, kvs kvs]
@@ -49,3 +48,51 @@
   {:jsonrpc "2.0" :method "list-changed"}
   (result 1 "hello") ;=>
   {:jsonrpc "2.0" :id 1 :result "hello"})
+
+(defn- single-req
+  [method-table]
+  (let [apply-f (fn [method params]
+                  (if-let [handler (get method-table (keyword method))]
+                   (if (vector? params)
+                     (apply handler params)
+                     (handler params))
+                   (throw (ex-info "Invalid method" {:method method}))))]
+   (fn inner [[req-type req-content]]
+     (case req-type
+       :method-call
+       (let [{:keys [id method params]} req-content]
+        [(result id (apply-f method params))]) 
+       :notification 
+       (let [{:keys [method params]} req-content]
+         (apply-f method params)
+         [])    
+       :batch
+       (mapcat inner req-content)
+       (throw (ex-info "Unknown req-type" {:req-type req-type}))))))
+  
+(defn handle-requests
+  [method-table]
+  (comp 
+     (map sch/parse-req)
+     (mapcat (single-req method-table))))
+
+^:rct/test
+(comment
+ ;;test single-req
+ (def method-table {:echo identity :inc (comp inc :i) :notify (constantly :ok)})
+ (def handler (single-req method-table))
+ (handler [:method-call {:id 1 :method "echo" :params ["hello"]}]) ;=>>
+ [{:jsonrpc "2.0", :id 1, :result "hello"}]
+ (handler [:notification {:method "notify"}]) ;=>
+ []
+ (handler [:batch [[:method-call {:id 2 :method "inc" :params {:i 3}}]
+                   [:notification {:method "notify"}]]]) ;=>>
+ [{:id 2 :result 4}]
+ (handler [:non-exist {}]) ; throws=>>
+ {}
+ (handler [:method-call {:id 3 :method "none-exist"}]) ; throws=>>
+ {}
+
+ ;;test handle-requests xf
+ (into [] (handle-requests {:echo identity}) [(request 1 "echo" ["hello"])]) ;=>>
+ [{:id 1 :result "hello"}])
