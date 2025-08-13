@@ -29,6 +29,12 @@
     (read-stream! stm f-input)
     (ms/consume (fn [v] (json/write-value output v)) stm)))
 
+(defn ^:impure -main
+  []
+  (let [db (atom {})
+        method-resolver (fn [method] (get-in @db [:tools method]))]))
+    
+
 ^:rct/test
 (comment
   ;;json-stream read json values from a reader
