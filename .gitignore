@@ -2,3 +2,5 @@
 .cpcache/
 .nrepl-*
 .lsp/.cache/
+.calva/repl*
+.rebel*

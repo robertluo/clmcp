@@ -49,19 +49,31 @@
   (result 1 "hello") ;=>
   {:jsonrpc "2.0" :id 1 :result "hello"})
 
-(defn- single-req
-  [method-table]
+(defn- error?
+  [response]
+  (:error response))
+
+(defn single-req
+  "returns a single request handler function which take a type, content pair."
+  [method-resolver]
   (let [apply-f (fn [method params]
-                  (if-let [handler (get method-table (keyword method))]
-                   (if (vector? params)
-                     (apply handler params)
-                     (handler params))
-                   (throw (ex-info "Invalid method" {:method method}))))]
+                  (if-let [handler (method-resolver (keyword method))]
+                    (try
+                     (if (or (nil? params) (vector? params))
+                       (apply handler params)
+                       (handler params))
+                     (catch Exception _e
+                       ;;TODO log the internal error
+                       (error nil :internal-error "Internal error" nil)))
+                   (error nil :method-not-found "Message not found" nil)))]
    (fn inner [[req-type req-content]]
      (case req-type
        :method-call
-       (let [{:keys [id method params]} req-content]
-        [(result id (apply-f method params))]) 
+       (let [{:keys [id method params]} req-content
+             rslt (apply-f method params)]
+         (if (error? rslt)
+           [(assoc rslt :id id)]
+           [(result id rslt)])) 
        :notification 
        (let [{:keys [method params]} req-content]
          (apply-f method params)
@@ -71,15 +83,17 @@
        (throw (ex-info "Unknown req-type" {:req-type req-type}))))))
   
 (defn handle-requests
-  [method-table]
+  [method-resolver]
   (comp 
      (map sch/parse-req)
-     (mapcat (single-req method-table))))
+     (mapcat (single-req method-resolver))))
 
 ^:rct/test
 (comment
  ;;test single-req
- (def method-table {:echo identity :inc (comp inc :i) :notify (constantly :ok)})
+ (def method-table {:echo identity :inc (comp inc :i) 
+                    :const (constantly :ok)
+                    :notify (constantly :ok) :err #(throw (Exception. ":-)"))})
  (def handler (single-req method-table))
  (handler [:method-call {:id 1 :method "echo" :params ["hello"]}]) ;=>>
  [{:jsonrpc "2.0", :id 1, :result "hello"}]
@@ -90,9 +104,13 @@
  [{:id 2 :result 4}]
  (handler [:non-exist {}]) ; throws=>>
  {}
- (handler [:method-call {:id 3 :method "none-exist"}]) ; throws=>>
- {}
+ (handler [:method-call {:id 3 :method "none-exist"}]) ;=>>
+ [{:id 3 :error {}}]
+ (handler [:method-call {:id 3 :method "err"}]) ;=>>
+ [{:id 3 :error {}}]
+ (handler [:method-call {:id 3 :method "const"}]) ;=>>
+ [{:result :ok}]
 
- ;;test handle-requests xf
+   ;;test handle-requests xf
  (into [] (handle-requests {:echo identity}) [(request 1 "echo" ["hello"])]) ;=>>
  [{:id 1 :result "hello"}])
