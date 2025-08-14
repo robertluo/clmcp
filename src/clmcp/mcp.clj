@@ -1,7 +1,22 @@
 (ns clmcp.mcp
-  (:require [clojure.pprint :refer [cl-format]]))
+  "MCP"
+  (:require 
+    [selmer.parser :refer [render]]))
 
-(defn method-table
+;; MCP specification
+;; https://modelcontextprotocol.io/specification/2025-03-26
+
+(def Prompt
+  [:map
+   [:name :string]
+   [:arguments :any]])
+
+(def State
+  [:map
+   [:prompts [:map-of :string Prompt]]])
+
+(defn method-resolver
+  "returns a method-resolver from map `state`"
   [state]
   {:initialize (constantly {:protocalVersion "2025-03-26"
                             :capabilities {:prompts {}}
@@ -24,10 +39,10 @@
   ;;method-table calling
   (def call
     (partial call-method
-     (method-table 
+     (method-resolver 
        {:prompts {"hello" {:name "hello"
                            :arguments [:map [:user :string]]
-                           :handler (fn [{:keys [user]}] (cl-format nil "Hello, ~a" user))}}})))
+                           :handler (fn [args] (render "Hello, {{user}}" args))}}})))
   (call :initialize nil) ;=>>
   {:protocalVersion string?}
   (call :notifications/initialized nil) ;=>
@@ -35,7 +50,6 @@
   (call :ping nil) ;=>
   {}
   (call :prompts/list {}) ;=>>
-  []
+  [{:name "hello"}]
   (call :prompts/get {:name "hello" :arguments {:user "robert"}}) ;=>
   "Hello, robert")
-                 
