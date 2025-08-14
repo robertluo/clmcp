@@ -27,3 +27,9 @@
   "id": 2,
   "method": "ping"
 }
+
+{
+  "jsonrpc": "2.0",
+  "id": 3,
+  "method": "prompts/list"
+}
