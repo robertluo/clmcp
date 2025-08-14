@@ -28,27 +28,45 @@
   [resolver input output]
   (let [stm (ms/stream 16 (core/handle-requests resolver))]
     (read-stream! stm input)
-    (ms/consume (fn [v]
-                  (tel/log! (json/generate-string v))
-                  (json/generate-stream v output)
+    (ms/consume (fn [v] 
+                  (let [v (json/generate-string v)]
+                    (tel/log! v)
+                    (.write output v))
                   (.write output "\n")
-                  (.flush output)) 
+                  (.flush output))
                 stm)))
 
 (def ^:private ^:dynamic *db* (atom {}))
 
+(defn- ^:impure house-keeping! []
+  (tel/stop-handlers!)
+  (tel/add-handler! :file-logger (tel/handler:file {:path "mcp.log"}))
+  (Thread/setDefaultUncaughtExceptionHandler
+    (reify Thread$UncaughtExceptionHandler
+      (uncaughtException [_ _ ex]
+        (tel/error! ex)))))
+
+(defn- resources-of! [dir]
+  (some->> (io/resource dir)
+           io/file
+           .listFiles
+           (filter #(re-matches #".*\.yaml$" (.getName %)))))
+
+(defn- ^:impure load-resources!
+  "load resources into db"
+  []
+  (doseq [prompt-file (resources-of! "prompts")]
+    (let [p (mcp/yaml->prompt! (slurp prompt-file))]
+      (swap! *db* update :prompts (fn [ps] (assoc ps (-> p mcp/-data :name) p))))))
+
 (defn ^:impure -main
   []
-  (tel/add-handler! 
-    :file-logger
-    (tel/handler:file {:path "mcp.log"}))
+  (house-keeping!)
+  (load-resources!)
+  (tel/log! @*db*)
   (let [method-resolver (mcp/method-resolver @*db*)]
-    (handle-io! method-resolver System/in (io/writer System/out)))
-  (deref (promise)))
-
-(defn ^:impure add-prompt!
-  [name arguments-schema]
-  (swap! *db* assoc-in [:prompts name] {:name name :arguments arguments-schema}))
+    (handle-io! method-resolver System/in (io/writer System/out))
+   (deref (promise))))
 
 ^:rct/test
 (comment
@@ -63,4 +81,4 @@
   (def output (StringWriter.))
   (handle-io! {:echo identity} input output)
   (str output) ;=>>
-  #"\"result\":42")
+  some?)

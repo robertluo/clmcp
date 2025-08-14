@@ -31,5 +31,6 @@
 {
   "jsonrpc": "2.0",
   "id": 3,
-  "method": "prompts/list"
+  "method": "prompts/list",
+  "params": {}
 }

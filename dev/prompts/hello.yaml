@@ -1,0 +1,10 @@
+name: hello
+title: greetings to an user
+description: returns a simple greeting for user
+arguments:
+  - name: user
+    type: string
+    description: the name of the user
+    required: true
+template: |
+  Hello, {{user}}!
