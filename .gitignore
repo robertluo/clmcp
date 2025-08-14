@@ -4,3 +4,4 @@
 .lsp/.cache/
 .calva/repl*
 .rebel*
+*.log

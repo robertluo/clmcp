@@ -4,7 +4,7 @@
     [selmer.parser :refer [render]]))
 
 ;; MCP specification
-;; https://modelcontextprotocol.io/specification/2025-03-26
+;; https://modelcontextprotocol.io/specification/2025-06-18
 
 (def Prompt
   [:map
@@ -18,7 +18,7 @@
 (defn method-resolver
   "returns a method-resolver from map `state`"
   [state]
-  {:initialize (constantly {:protocalVersion "2025-03-26"
+  {:initialize (constantly {:protocolVersion "2025-06-18"
                             :capabilities {:prompts {}}
                             :serverInfo {:name "clmcp" :version "0.1.0"}})
    :notifications/initialized (constantly nil)

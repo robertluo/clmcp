@@ -1,7 +1,8 @@
 (ns clmcp.core
   "Core structures"
   (:require 
-    [clmcp.schema :as sch]))
+    [clmcp.schema :as sch]
+    [taoensso.telemere :as tel]))
 
 (def ^:private jsonrpc-version "2.0")
 
@@ -62,8 +63,9 @@
                      (if (or (nil? params) (vector? params))
                        (apply handler params)
                        (handler params))
-                     (catch Exception _e
+                     (catch Exception e
                        ;;TODO log the internal error
+                       (tel/error! e)
                        (error nil :internal-error "Internal error" nil)))
                    (error nil :method-not-found "Message not found" nil)))]
    (fn inner [[req-type req-content]]
