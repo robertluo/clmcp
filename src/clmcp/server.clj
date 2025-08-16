@@ -1,17 +1,18 @@
-(ns clmcp.server
+(ns ^:impure clmcp.server
   "Integration the system"
   (:require
     [clmcp.core :as core]
     [clmcp.mcp :as mcp]
     [cheshire.core :as json]
     [clojure.java.io :as io]
+    [clj-yaml.core :as yaml]
     [manifold.stream :as ms]
     [manifold.deferred :as md]
     [taoensso.telemere :as tel])
   (:import
     [java.io StringReader StringWriter]))
 
-(defn ^:impure read-stream! 
+(defn read-stream! 
   [stm input]
   (md/future
       (with-open [rdr (io/reader input)]
@@ -24,7 +25,7 @@
            (ms/close! stm)))) 
       (ms/close! stm)))
 
-(defn ^:impure handle-io!
+(defn handle-io!
   [resolver input output]
   (let [stm (ms/stream 16 (core/handle-requests resolver))]
     (read-stream! stm input)
@@ -38,7 +39,7 @@
 
 (def ^:private ^:dynamic *db* (atom {}))
 
-(defn- ^:impure house-keeping! []
+(defn- house-keeping! []
   (tel/stop-handlers!)
   (tel/add-handler! :file-logger (tel/handler:file {:path "mcp.log"}))
   (Thread/setDefaultUncaughtExceptionHandler
@@ -52,14 +53,24 @@
            .listFiles
            (filter #(re-matches #".*\.yaml$" (.getName %)))))
 
-(defn- ^:impure load-resources!
+(defn- load-resources!
   "load resources into db"
   []
-  (doseq [prompt-file (resources-of! "prompts")]
-    (let [p (mcp/yaml->prompt! (slurp prompt-file))]
-      (swap! *db* update :prompts (fn [ps] (assoc ps (-> p mcp/-data :name) p))))))
+  (let [resource-types [["prompts" mcp/prompt-errors :prompts mcp/prompt]
+                        ["tools" mcp/tool-errors :tools
+                         (fn [m] (-> (update m :function (comp var-get resolve symbol))
+                                    mcp/tool))]]]
+    (doseq [[res error-checker resource-root postprocess] resource-types]
+      (doseq [resource-file (resources-of! res)]
+        (try 
+          (let [p (-> (slurp resource-file) (yaml/parse-string) postprocess)]
+            (if-let [errors (error-checker p)]
+              (tel/error! (ex-info "Resource error" (assoc errors :file-name resource-file)))
+              (swap! *db* update resource-root (fn [ps] (assoc ps (:name p) p)))))
+          (catch Exception ex
+            (tel/error! ex)))))))
 
-(defn ^:impure -main
+(defn -main
   []
   (house-keeping!)
   (load-resources!)
@@ -67,6 +78,9 @@
   (let [method-resolver (mcp/method-resolver @*db*)]
     (handle-io! method-resolver System/in (io/writer System/out))
    (deref (promise))))
+
+(defn inc-dec [{:keys [n]}]
+  ((juxt inc dec) n))
 
 ^:rct/test
 (comment

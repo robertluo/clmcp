@@ -1,17 +1,17 @@
 (ns clmcp.core
   "Core structures"
-  (:require 
+  (:require
     [clmcp.schema :as sch]
     [taoensso.telemere :as tel]))
 
 (def ^:private jsonrpc-version "2.0")
 
 (def error-codes
-  {:parse-error -32700
-   :invalid-request -32600
+  {:parse-error      -32700
+   :invalid-request  -32600
    :method-not-found -32601
-   :invalid-params -32602
-   :internal-error -32603})
+   :invalid-params   -32602
+   :internal-error   -32603})
 
 (defn- assoc-some [m & kvs]
   (loop [m m, kvs kvs]
@@ -22,18 +22,18 @@
 
 (defn request [id method params]
   (assoc-some {:jsonrpc jsonrpc-version :id id :method method}
-              :params params))
+               :params params))
 
 (defn notification [method params]
   (assoc-some {:jsonrpc jsonrpc-version :method method}
-              :params params))
+               :params params))
 
 (defn result [id result]
   {:jsonrpc jsonrpc-version :id id :result result})
 
 (defn- error-object [type message data]
   (assoc-some {:code type :message message}
-              :data data))
+               :data data))
 
 (defn error [id type message data]
   {:jsonrpc jsonrpc-version :id id 
@@ -63,6 +63,10 @@
                      (if (or (nil? params) (vector? params))
                        (apply handler params)
                        (handler params))
+                     (catch clojure.lang.ExceptionInfo e
+                       (if-let [reason (some-> (ex-data e) :error/reason)]
+                         (error nil reason (ex-message e) nil)
+                         (tel/error! e)))
                      (catch Exception e
                        ;;TODO log the internal error
                        (tel/error! e)
@@ -92,27 +96,37 @@
 
 ^:rct/test
 (comment
- ;;test single-req
- (def method-table {:echo identity :inc (comp inc :i) 
-                    :const (constantly :ok)
-                    :notify (constantly :ok) :err #(throw (Exception. ":-)"))})
- (def handler (single-req method-table))
- (handler [:method-call {:id 1 :method "echo" :params ["hello"]}]) ;=>>
- [{:jsonrpc "2.0", :id 1, :result "hello"}]
- (handler [:notification {:method "notify"}]) ;=>
- []
- (handler [:batch [[:method-call {:id 2 :method "inc" :params {:i 3}}]
-                   [:notification {:method "notify"}]]]) ;=>>
- [{:id 2 :result 4}]
- (handler [:non-exist {}]) ; throws=>>
- {}
- (handler [:method-call {:id 3 :method "none-exist"}]) ;=>>
- [{:id 3 :error {}}]
- (handler [:method-call {:id 3 :method "err"}]) ;=>>
- [{:id 3 :error {}}]
- (handler [:method-call {:id 3 :method "const"}]) ;=>>
- [{:result :ok}]
+  (def method-table {:echo    identity
+                     :inc (comp inc :i)
+                     :const   (constantly :ok)
+                     :ex-info #(throw (ex-info "example" {:error/reason :invalid-params}))
+                     :notify  (constantly :ok)
+                     :err     #(throw (Exception. ":-)"))})
+  (def handler (single-req method-table))
+  ;;test single-req with different call
+  (handler [:method-call {:id 1 :method "echo" :params ["hello"]}]) ;=>>
+  [{:jsonrpc "2.0", :id 1, :result "hello"}]
+  ;; for a notification, returns an empty vector
+  (handler [:notification {:method "notify"}]) ;=>
+  []
+  (handler [:batch [[:method-call {:id 2 :method "inc" :params {:i 3}}]
+                    [:notification {:method "notify"}]]]) ;=>>
+  [{:id 2 :result 4}]
+  ;; this should never happen
+  (handler [:non-exist {}]) ; throws=>>
+  {}
+  ;; calling a non-exist method, return the corresponding code
+  (handler [:method-call {:id 3 :method "none-exist"}]) ;=>>
+  [{:id 3 :error {:code -32601}}]
+  ;; for an internal error, return internal code
+  (handler [:method-call {:id 3 :method "err"}]) ;=>>
+  [{:id 3 :error {:code -32603}}]
+  ;; for a handled exception, return a known error code
+  (handler [:method-call {:id 4 :method "ex-info"}]) ;=>>
+  [{:error {:code neg?}}]
+  (handler [:method-call {:id 3 :method "const"}]) ;=>>
+  [{:result :ok}]
 
-   ;;test handle-requests xf
- (into [] (handle-requests {:echo identity}) [(request 1 "echo" ["hello"])]) ;=>>
- [{:id 1 :result "hello"}])
+  ;;test handle-requests xf
+  (into [] (handle-requests {:echo identity}) [(request 1 "echo" ["hello"])]) ;=>>
+  [{:id 1 :result "hello"}])

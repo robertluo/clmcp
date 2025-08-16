@@ -34,3 +34,10 @@
   "method": "prompts/list",
   "params": {}
 }
+
+{
+  "jsonrpc": "2.0",
+  "id": 4,
+  "method": "tools/list",
+  "params": {}
+}
