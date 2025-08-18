@@ -41,3 +41,15 @@
   "method": "tools/list",
   "params": {}
 }
+
+{
+  "jsonrpc": "2.0",
+   "id": 5,
+   "method": "tools/call",
+   "params": {
+       "name": "incDec",
+       "arguments": {
+           "n": 5
+       }
+   }
+}

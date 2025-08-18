@@ -168,34 +168,36 @@
 
 (defn method-resolver
   "returns a method-resolver from map `state`"
-  [state]
-  (letfn [(locator [root] (or (some->> (get state root) vals) []))]
-    {:initialize (constantly {:protocolVersion "2024-11-05"
-                              :capabilities {:prompts {}
-                                             :tools {}}
-                              :serverInfo {:name "clmcp" :version "0.1.0"}})
-     :notifications/initialized (constantly nil)
-     :ping (constantly {})
-     :prompts/list 
-     (fn [_params]
-       {:prompts (->> (locator :prompts) (map prompt-data))})
-     :prompts/get
-     (fn [{:keys [name arguments]}]
-       (if-let [p (get-in state [:prompts name])]
-         {:messages [{:role "user", :content {:type "text" :text (call-prompt p arguments)}}]}
-         (throw (ex-info "Unknown prompt" {:error/reason :invalid-params :name name}))))
-     :tools/list
-     (fn [_params]
-       {:tools (->> (locator :tools) (map tool-data))})
-     :tools/call
-     (fn [{:keys [name arguments]}]
-       (if-let [t (get-in state [:tools name])]
-         (try
-           (let [rslt ((:handler t) arguments)]
-             {:content [{:type "text" :text (pr-str rslt)}]})
-           (catch Exception e
-             {:content [{:type "text" :text (ex-message e)}] :isError true}))
-         (throw (ex-info "Unknown tool" {:error/reason :invalid-params :name name}))))}))
+  ([state]
+   (method-resolver state nil))
+  ([state tool-env]
+   (letfn [(locator [root] (or (some->> (get state root) vals) []))]
+     {:initialize (constantly {:protocolVersion "2024-11-05"
+                               :capabilities {:prompts {}
+                                              :tools {}}
+                               :serverInfo {:name "clmcp" :version "0.1.0"}})
+      :notifications/initialized (constantly nil)
+      :ping (constantly {})
+      :prompts/list 
+      (fn [_params]
+        {:prompts (->> (locator :prompts) (map prompt-data))})
+      :prompts/get
+      (fn [{:keys [name arguments]}]
+        (if-let [p (get-in state [:prompts name])]
+          {:messages [{:role "user", :content {:type "text" :text (call-prompt p arguments)}}]}
+          (throw (ex-info "Unknown prompt" {:error/reason :invalid-params :name name}))))
+      :tools/list
+      (fn [_params]
+        {:tools (->> (locator :tools) (map tool-data))})
+      :tools/call
+      (fn [{:keys [name arguments]}]
+        (if-let [t (get-in state [:tools name])]
+          (try
+            (let [rslt ((:handler t) (merge arguments tool-env))]
+              {:content [{:type "text" :text (pr-str rslt)}]})
+            (catch Exception e
+              {:content [{:type "text" :text (ex-message e)}] :isError true}))
+          (throw (ex-info "Unknown tool" {:error/reason :invalid-params :name name}))))})))
 
 (defn call-method 
   "call in a method-table with `method-name` and `arguments`"

@@ -9,3 +9,8 @@ inputSchema:
   required:
     - n
 function: clmcp.server/inc-dec
+cliSpec:
+  base:
+    description: The base number which will be added to n, default 0
+    type: long
+    required: false

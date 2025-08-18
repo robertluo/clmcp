@@ -1,14 +1,19 @@
 (ns ^:impure clmcp.server
   "Integration the system"
   (:require
-    [clmcp.core :as core]
-    [clmcp.mcp :as mcp]
-    [cheshire.core :as json]
-    [clojure.java.io :as io]
-    [clj-yaml.core :as yaml]
-    [manifold.stream :as ms]
-    [manifold.deferred :as md]
-    [taoensso.telemere :as tel])
+   [clmcp.core :as core]
+   [clmcp.mcp :as mcp]
+   [cheshire.core :as json]
+   [clj-yaml.core :as yaml]
+   [clojure.java.io :as io]
+   ;;async
+   [manifold.stream :as ms]
+   [manifold.deferred :as md]
+
+   [malli.core :as m]
+   ;;logging
+   [taoensso.telemere :as tel]
+   [babashka.cli :as cli])
   (:import
     [java.io StringReader StringWriter]))
 
@@ -63,36 +68,86 @@
            .listFiles
            (filter #(re-matches #".*\.yaml$" (.getName %)))))
 
+(def CliSpec
+  "Command line spec for tool"
+  [:map-of
+   :keyword
+   [:map
+    [:description :string]
+    [:alias {:optional true} :string]
+    [:type {:optional true} [:enum "string" "long" "boolean"]]]])
+
+(defn cli->spec
+  "turn a clispec into babashka spec"
+  [spec]
+  (if (m/validate CliSpec spec)
+    (->> spec (map (fn [[name {:keys [description type] :as m}]]
+                     [name
+                      (-> (into {} m) (assoc :desc description) (assoc :coerce (keyword type)))]))
+              (into {}))
+    (throw (ex-info "Invalid cliSpec" (m/explain CliSpec spec)))))
+
+^:rct/test
+(comment
+  (cli->spec {:base {:description "base" :type "long"}}) ;=>>
+  {:base {:desc "base"}}
+  )
+
 (defn- load-resources!
-  "load resources into *db*"
-  [root]
-  (let [resource-types [["prompts" mcp/prompt-errors :prompts mcp/prompt]
+  "load resources into *db*, returns a merged cli spec"
+  [root db]
+  (let [cli-spec (volatile! {})
+        resource-types [["prompts" mcp/prompt-errors :prompts mcp/prompt]
                         ["tools" mcp/tool-errors :tools
-                         (fn [m] (-> (update m :function (comp var-get resolve symbol))
-                                    mcp/tool))]]]
+                         (fn [m]
+                           (when-let [cli (:cliSpec m)] (vswap! cli-spec merge (cli->spec cli)))
+                           (-> (update m :function (comp var-get resolve symbol))
+                                     mcp/tool))]]]
     (doseq [[res error-checker resource-root postprocess] resource-types]
       (doseq [resource-file (resources-of! (str root "/" res))]
-        (try 
-          (let [p (-> (slurp resource-file) (yaml/parse-string) postprocess)]
-            (if-let [errors (error-checker p)]
+        (try
+          (let [obj (-> (slurp resource-file) (yaml/parse-string) postprocess)]
+            (if-let [errors (error-checker obj)]
               (tel/error! (ex-info "Resource error" (assoc errors :file-name resource-file)))
-              (swap! *db* update resource-root (fn [ps] (assoc ps (:name p) p)))))
+              (swap! db update resource-root (fn [ps] (assoc ps (:name obj) obj)))))
           (catch Exception ex
-            (tel/error! ex)))))))
+            (tel/error! ex)))))
+    @cli-spec))
+
+^:rct/test
+(comment
+  (def db (atom {}))
+  (load-resources! "clmcp" db) ;=>>
+  {:base {:desc some?}}
+  )
+
+(defn stdio
+  "serve on stdio transport"
+  [db]
+  (house-keeping!)
+  (let [state (deref db)]
+    (tel/log! state)
+    (let [method-resolver (mcp/method-resolver state (::env state))]
+      (handle-io! method-resolver System/in (io/writer System/out))
+      (deref (promise)))))
 
 (defn -main
-  "The entry point of the program"
-  []
-  (house-keeping!)
-  (load-resources! "clmcp")
-  (tel/log! @*db*)
-  (let [method-resolver (mcp/method-resolver @*db*)]
-    (handle-io! method-resolver System/in (io/writer System/out))
-   (deref (promise))))
+  [& args]
+  (let [db (atom {})
+        tools-cli-specs (load-resources! "clmcp" db)
+        cli-specs {:spec (merge tools-cli-specs {:stdio {:desc "Start STDIO serving" :coerce :boolean}})}
+        cli-opts (cli/parse-opts args cli-specs)]
+    (cond
+      (:stdio cli-opts)
+      (do
+        (swap! db assoc ::env cli-opts)
+        (stdio db))
+      :else
+      (println (cli/format-opts cli-specs)))))
 
 ;; a test function for the inc-dec dev tool
-(defn inc-dec [{:keys [n]}]
-  ((juxt inc dec) n))
+(defn inc-dec [{:keys [n base]}]
+  ((juxt inc dec) (+ n (or base 0))))
 
 ^:rct/test
 (comment

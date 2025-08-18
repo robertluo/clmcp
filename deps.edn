@@ -5,7 +5,8 @@
         cheshire/cheshire     {:mvn/version "6.0.0"}
         selmer/selmer         {:mvn/version "1.12.62"}
         com.taoensso/telemere {:mvn/version "1.0.1"}
-        clj-commons/clj-yaml  {:mvn/version "1.0.29"}}
+        clj-commons/clj-yaml  {:mvn/version "1.0.29"}
+        org.babashka/cli      {:mvn/version "0.8.66"}}
 
  :aliases {:dev {:extra-paths ["dev"]
                  :extra-deps  {org.clojure/clojure                    {:mvn/version "1.12.1"}
