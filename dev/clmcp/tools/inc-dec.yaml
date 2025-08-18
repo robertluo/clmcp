@@ -2,7 +2,6 @@ name: incDec
 title: increase/decrease a number
 description: returns a pair of number
 inputSchema:
-  type: object
   properties:
     n:
       type: number

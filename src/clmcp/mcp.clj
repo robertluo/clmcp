@@ -38,7 +38,12 @@
 
 (defn json-type->type
   [type]
-  (case type "number" number? (keyword type)))
+  (case type
+    "number"  number?
+    "object"  :map
+    "null"    :nil
+    "integer" :int
+    (keyword type)))
 
 (defn arguments->schema
   "returns a malli schema for json style arguments"
@@ -116,7 +121,7 @@
   )
 
 (defn tool-data [tool]
-  (dissoc tool :function :handler))
+  (-> tool (dissoc :function :handler) (assoc-in [:inputSchema :type] "object")))
 
 (defn json-schema->schema
   "returns a schema from *Schema of mcp"
@@ -125,12 +130,6 @@
     (->> (for [[name {:keys [type]}] properties]
            [(keyword name) {:optional (not (contains? required name))} (json-type->type type)])
          (into [:map]))))
-
-^:rct/test
-(comment
-  (json-schema->schema {:properties {"n" {:type "number"} "s" {:type "string"}} :required ["n"]}) ;=>>
-  [:map [:n] [:s {:optional true} :string]]
-  )
 
 (defn tool
   [{:keys [name inputSchema function] :as m}]
@@ -143,6 +142,15 @@
                                (merge {:error/reason :invalid-params
                                        :name name}
                                       (m/explain arg-map argument)))))))))
+
+^:rct/test
+(comment
+  (def prop {:properties {"n" {:type "number"} "s" {:type "string"}} :required ["n"]})
+  (json-schema->schema prop) ;=>>
+  [:map [:n] [:s {:optional true} :string]]
+  ;;tool-data regulate tool into mcp specification
+  (tool-data (tool {:name "inc" :inputSchema prop})) ;=>>
+  {:name "inc" :inputSchema {:type "object"}})
 
 (defn tool-call [tool argument]
   ((:handler tool) argument))
@@ -162,7 +170,7 @@
   "returns a method-resolver from map `state`"
   [state]
   (letfn [(locator [root] (or (some->> (get state root) vals) []))]
-    {:initialize (constantly {:protocolVersion "2025-06-18"
+    {:initialize (constantly {:protocolVersion "2024-11-05"
                               :capabilities {:prompts {}
                                              :tools {}}
                               :serverInfo {:name "clmcp" :version "0.1.0"}})
@@ -184,9 +192,9 @@
        (if-let [t (get-in state [:tools name])]
          (try
            (let [rslt ((:handler t) arguments)]
-             {:content {:type "text" :text (pr-str rslt)}})
+             {:content [{:type "text" :text (pr-str rslt)}]})
            (catch Exception e
-             {:content {:type "text" :text (ex-message e)} :isError true}))
+             {:content [{:type "text" :text (ex-message e)}] :isError true}))
          (throw (ex-info "Unknown tool" {:error/reason :invalid-params :name name}))))}))
 
 (defn call-method 
@@ -206,8 +214,9 @@
                                           :arguments [{:name "user" :type "string"}]
                                           :template "Hello, {{user}}"})}
                :tools {"merge" (tool {:name "merge"
-                                      :inputSchema [{:name "a" :type "map" :required true}
-                                                    {:name "b" :type "map" :required true}]
+                                      :inputSchema {:properties {"a" {:type "object"}
+                                                                 "b" {:type "object"}}
+                                                    :required ["a", "b"]}
                                       :function (fn [{:keys [a b]}] (merge a b))} )}})))
   (call :initialize nil) ;=>>
   {:protocolVersion string?}
@@ -224,5 +233,5 @@
   (call :tools/list {}) ;=>>
   {:tools [{:name "merge"}]}
   (call :tools/call {:name "merge" :arguments {:a {:foo 3} :b {:bar 4}}}) ;=>
-  {:content {:type "text" :text "{:foo 3, :bar 4}"}}
+  {:content [{:type "text" :text "{:foo 3, :bar 4}"}]}
   )
